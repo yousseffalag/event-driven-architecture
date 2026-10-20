@@ -32,7 +32,7 @@ public class AnalyticsController {
     }
 
     private Snapshot snapshot() {
-        ReadOnlyWindowStore<String, Long> store = queries.getQueryableStoreType(
+        ReadOnlyWindowStore<String, Long> store = queries.getQueryableStore(
                 VisitAnalytics.STORE, QueryableStoreTypes.windowStore());
         Instant now = Instant.now();
         long millis = now.toEpochMilli();
