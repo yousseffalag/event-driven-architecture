@@ -86,3 +86,56 @@ docker compose exec -T kafka-broker kafka-console-consumer --bootstrap-server ka
 Les deux brokers ont chacun livré les deux messages envoyés sur leur propre topic `T1`. La capture rassemble les sorties des commandes exécutées sous Windows et dans les conteneurs. Pour la vérification native, les binaires Apache 3.9.0 ont été extraits de l’image officielle disponible localement, puis lancés directement dans deux JVM Windows.
 
 ![Sorties enregistrées des commandes de version, état Compose et lecture des deux topics T1](docs/screenshots/brokers.png)
+
+## 3. Publier et consommer une visite avec Spring Cloud Stream
+
+Les quatre rôles du TP sont des composants distincts dans la même application Spring Boot. [PageEvent](src/main/java/falag/youssef/events/PageEvent.java) contient le nom de la page, l’utilisateur, l’instant UTC de la visite et sa durée en millisecondes.
+
+Depuis un autre terminal, publier une visite sur `T2`, puis retrouver les mêmes champs dans le journal de l’application.
+
+```powershell
+curl.exe -s "http://127.0.0.1:8085/publish?name=P2&topic=T2"
+```
+
+Lors de la vérification, le contrôleur a renvoyé une visite de **121 ms** de l’utilisateur **U1** sur **P2**. Le consumer a journalisé la même durée et le même horodatage. Le contrôleur accepte les pages `P1` et `P2`, avec `P1` par défaut. Il publie sur `T2` par défaut. Choisir `topic=T3` pour soumettre une visite manuelle au traitement analytique.
+
+Le [supplier](src/main/java/falag/youssef/messaging/VisitSupplier.java) produit en parallèle une visite aléatoire toutes les 200 ms sur `T3`. Pour observer deux événements JSON, puis quatre mises à jour des compteurs, exécuter les commandes suivantes avec le broker Docker.
+
+```powershell
+docker compose exec -T kafka-broker kafka-console-consumer --bootstrap-server kafka-broker:29092 --topic T3 --from-beginning --max-messages 2
+docker compose exec -T kafka-broker kafka-console-consumer --bootstrap-server kafka-broker:29092 --topic T4 --from-beginning --max-messages 4 --property print.key=true --property value.deserializer=org.apache.kafka.common.serialization.LongDeserializer
+```
+
+![Sorties enregistrées du contrôleur REST, du consumer T2, des topics T3 et T4 et du flux SSE](docs/screenshots/pipeline.png)
+
+## 4. Lire les compteurs en temps réel
+
+La [topologie Kafka Streams](src/main/java/falag/youssef/analytics/VisitAnalytics.java) retient les événements dont la durée est **strictement supérieure à 100 ms**. Elle remplace la clé par le nom de page, groupe les événements et applique des fenêtres fixes de cinq secondes sans délai de grâce. Le découpage utilise l’horodatage du record Kafka. Un événement à la borne de fin appartient à la fenêtre suivante.
+
+Le store en mémoire `count-store` garde les compteurs par page et par fenêtre, avec une rétention d’une minute et un changelog Kafka. `T4` reçoit les compteurs intermédiaires par page. Un compteur peut donc diminuer entre deux messages lorsque la fenêtre change.
+
+Le [contrôleur SSE](src/main/java/falag/youssef/web/AnalyticsController.java) interroge le store local pour la fenêtre courante et diffuse une paire `p1`, `p2` chaque seconde. Une page sans visite dans cette fenêtre vaut zéro. La démonstration utilise une instance de l’application.
+
+```powershell
+curl.exe -N http://127.0.0.1:8085/analytics
+```
+
+Dans les relevés enregistrés, **P1 = 9** et **P2 = 7** à `23:03:19Z`. Une seconde plus tard, les deux compteurs sont repartis à zéro à l’ouverture de la fenêtre `23:03:20Z`. C’est cette remise à zéro que l’on retrouve sur les courbes. Le navigateur conserve les relevés reçus depuis l’ouverture de la page, dans la limite de 60 secondes.
+
+## Vérification et arrêt
+
+```powershell
+.\mvnw.cmd verify
+```
+
+Le [test de topologie](src/test/java/falag/youssef/analytics/VisitAnalyticsTest.java) injecte des événements horodatés sans démarrer de broker. Il vérifie l’exclusion d’une durée de 100 ms, l’inclusion d’une durée de 101 ms, l’indépendance des compteurs P1/P2 et le passage de 4 999 à 5 000 ms. Il contrôle à la fois les valeurs du store et les résultats publiés sur `T4`.
+
+Pour arrêter la démonstration, interrompre le JAR avec `Ctrl+C`, puis lancer `docker compose down`. Les volumes conservent les messages pour la prochaine exécution.
+
+L’historique Git utilise les dates demandées du **19 au 21 octobre 2026**, en heure de Casablanca, à partir du **19 à 15 h 21**. Les captures et les horodatages des événements proviennent de l’exécution de vérification de décembre 2026. Les deux planches de sorties regroupent les extraits enregistrés pour en faciliter la lecture.
+
+```powershell
+git log --reverse --format="%h | %ai | %s"
+```
+
+Pour approfondir le démarrage du broker et l’interrogation du store, consulter le [guide Apache Kafka 3.9](https://kafka.apache.org/39/getting-started/quickstart/) et la [documentation Spring Cloud Stream sur les Interactive Queries](https://docs.spring.io/spring-cloud-stream/reference/kafka/kafka-streams-binder/interactive-queries.html).
