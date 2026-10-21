@@ -67,8 +67,7 @@ function connection(message, live) {
   byId("status").classList.toggle("live", live);
 }
 
-const source = new EventSource("/analytics");
-source.onmessage = ({data}) => {
+function displaySample({data}) {
   const sample = JSON.parse(data);
   const time = Date.parse(sample.at);
   const start = Date.parse(sample.windowStart);
@@ -84,6 +83,18 @@ source.onmessage = ({data}) => {
   byId("last").textContent = "Dernier relevé " + clock.format(time);
   connection("En direct", true);
   draw();
-};
-source.onerror = () => connection("Reconnexion…", false);
+}
+
+function subscribe() {
+  const source = new EventSource("/analytics");
+  source.onmessage = displaySample;
+  source.onerror = () => {
+    connection("Reconnexion…", false);
+    if (source.readyState === EventSource.CLOSED) {
+      window.setTimeout(subscribe, 2000);
+    }
+  };
+}
+
+subscribe();
 new ResizeObserver(draw).observe(canvas);
